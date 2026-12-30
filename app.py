@@ -13,6 +13,8 @@ from email import encoders
 from dotenv import load_dotenv
 from difflib import SequenceMatcher
 import requests
+from collections import defaultdict
+import time
 
 # ===== CONFIGURATION =====
 load_dotenv()
@@ -45,6 +47,7 @@ SUPABASE_KEY = os.getenv("SUPABASE_KEY")
 EMAIL_SENDER = os.getenv("EMAIL_SENDER")
 EMAIL_PASSWORD = os.getenv("EMAIL_PASSWORD")
 EMAIL_RECEIVER = os.getenv("EMAIL_RECEIVER")
+MAKE_WEBHOOK_URL = os.getenv("MAKE_WEBHOOK_URL")
 
 if not SUPABASE_URL or not SUPABASE_KEY:
     raise RuntimeError("Supabase credentials not set. Check your .env file.")
@@ -65,9 +68,6 @@ def set_security_headers(response):
     return response
 
 # ===== RATE LIMITING (simple in-memory, per-IP) =====
-from collections import defaultdict
-import time
-
 _rate_limit_store = defaultdict(list)
 _RATE_LIMITS = {
     'contact': {'max_requests': 5, 'window_seconds': 60},
@@ -79,7 +79,6 @@ def _cleanup_rate_limit_store():
     """Periodically purge stale keys from the store to prevent unbounded memory growth."""
     global _last_store_cleanup
     now = time.time()
-    # Run cleanup at most once every 10 minutes
     if now - _last_store_cleanup < 600:
         return
     _last_store_cleanup = now
@@ -99,7 +98,6 @@ def is_rate_limited(endpoint_key):
     now = time.time()
     config = _RATE_LIMITS.get(endpoint_key, {'max_requests': 30, 'window_seconds': 60})
 
-    # Slide the window: drop timestamps older than the window
     _rate_limit_store[key] = [t for t in _rate_limit_store[key] if now - t < config['window_seconds']]
 
     if len(_rate_limit_store[key]) >= config['max_requests']:
@@ -113,11 +111,8 @@ def sanitize_input(text, max_length=2000):
     """Strip HTML tags, newlines (header injection prevention), and limit length."""
     if not text:
         return ""
-    # Remove HTML tags
     clean = re.sub(r'<[^>]+>', '', str(text))
-    # Strip CR/LF to prevent email header injection (CRLF injection)
     clean = clean.replace('\r', ' ').replace('\n', ' ')
-    # Collapse multiple spaces
     clean = re.sub(r'  +', ' ', clean)
     return clean.strip()[:max_length]
 
@@ -136,93 +131,20 @@ def internal_server_error(e):
 def health_check():
     """Health check endpoint for monitoring and deployment platforms."""
     try:
-        # Quick Supabase ping
         supabase.table("contact").select("id").limit(1).execute()
         db_status = "connected"
     except Exception:
         db_status = "unreachable"
     return jsonify({"status": "ok", "database": db_status}), 200
 
-# def send_email_with_attachment(submission_data):
-#     if not EMAIL_SENDER or not EMAIL_PASSWORD or not EMAIL_RECEIVER:
-#         logger.warning("Email credentials not set. Skipping admin email.")
-#         return False
-
-#     email_subject = f"New Contact Form Submission: {submission_data.get('subject')}"
-#     body = f"New submission from {submission_data.get('name')}.\nSee attached file for details."
-
-#     msg = MIMEMultipart()
-#     msg['From'] = EMAIL_SENDER
-#     msg['To'] = EMAIL_RECEIVER
-#     msg['Subject'] = email_subject
-#     msg.attach(MIMEText(body, 'plain'))
-
-#     # Format content for the text file
-#     file_content = ""
-#     for key, value in submission_data.items():
-#         file_content += f"{key.capitalize()}: {value}\n"
-
-#     # Create attachment
-#     attachment = MIMEBase('application', 'octet-stream')
-#     attachment.set_payload(file_content.encode('utf-8'))
-#     encoders.encode_base64(attachment)
-#     attachment.add_header('Content-Disposition', 'attachment; filename="contact_submission.txt"')
-#     msg.attach(attachment)
-
-#     try:
-#         server = smtplib.SMTP('smtp.gmail.com', 587, timeout=10)
-#         server.starttls()
-#         server.login(EMAIL_SENDER, EMAIL_PASSWORD)
-#         text = msg.as_string()
-#         server.sendmail(EMAIL_SENDER, EMAIL_RECEIVER, text)
-#         server.quit()
-#         logger.info(f"Admin email sent for submission from {submission_data.get('name')}")
-#         return True
-#     except Exception as e:
-#         logger.error(f"Failed to send admin email: {e}")
-#         return False
-
-# def send_auto_reply(client_email, client_name):
-#     if not EMAIL_SENDER or not EMAIL_PASSWORD:
-#         logger.warning("Email credentials not set. Skipping auto-reply.")
-#         return False
-
-#     subject = "Thank you for contacting us"
-#     body = f"Hello {client_name},\n\nThank you for contacting Phoenix Pixels Studio. We truly appreciate you taking the time to reach out to us and for showing interest in our services.\n\nThis is to inform you that our team has successfully received your message. We are currently reviewing the details you have shared, and one of our team members will get back to you shortly with further information or assistance as needed.\n\nIf you have any additional details to share or if your inquiry is urgent, please feel free to reply to this email. We will be happy to assist you.\n\nThank you once again for connecting with us. We look forward to working with you.\n\nRegards,\nPhoenix Pixels Studio"
-
-#     msg = MIMEMultipart()
-#     msg['From'] = EMAIL_SENDER
-#     msg['To'] = client_email
-#     msg['Subject'] = subject
-#     msg.attach(MIMEText(body, 'plain'))
-
-#     try:
-#         server = smtplib.SMTP('smtp.gmail.com', 587, timeout=10)
-#         server.starttls()
-#         server.login(EMAIL_SENDER, EMAIL_PASSWORD)
-#         text = msg.as_string()
-#         server.sendmail(EMAIL_SENDER, client_email, text)
-#         server.quit()
-#         logger.info(f"Auto-reply sent to {client_email}")
-#         return True
-#     except Exception as e:
-#         logger.error(f"Failed to send auto-reply to {client_email}: {e}")
-#         return False
-
-# def send_emails_in_background(submission_data, client_email, client_name):
-#     """Send both emails in a background thread so the user gets an instant response."""
-#     def _send():
-#         send_email_with_attachment(submission_data)
-#         send_auto_reply(client_email, client_name)
-#     thread = threading.Thread(target=_send, daemon=True)
-#     thread.start()
-
 def send_emails_in_background(submission_data, client_email, client_name):
     """Send data to Make.com Webhook in a background thread so the user gets an instant response."""
     def _send():
-        # PASTE THE MAKE.COM URL YOUR CREATED IN PHASE 1 HERE
-        webhook_url = "https://hook.us2.make.com/q1jc42s4zd787d1fpwzu9clxqtlspq9j" 
-        
+        webhook_url = MAKE_WEBHOOK_URL
+        if not webhook_url:
+            logger.warning("MAKE_WEBHOOK_URL not set. Skipping webhook.")
+            return
+
         payload = {
             "name": client_name,
             "email": client_email,
@@ -230,7 +152,7 @@ def send_emails_in_background(submission_data, client_email, client_name):
             "subject": submission_data.get('subject'),
             "message": submission_data.get('message')
         }
-        
+
         try:
             response = requests.post(webhook_url, json=payload, timeout=10)
             if response.status_code == 200:
@@ -239,7 +161,7 @@ def send_emails_in_background(submission_data, client_email, client_name):
                 logger.error(f"Webhook failed with status {response.status_code}")
         except Exception as e:
             logger.error(f"Failed to trigger Webhook: {e}")
-            
+
     thread = threading.Thread(target=_send, daemon=True)
     thread.start()
 
@@ -262,7 +184,6 @@ def pricing():
 
 @app.route("/api/contact", methods=["POST"])
 def contact():
-    # Rate limiting
     if is_rate_limited('contact'):
         return jsonify({"status": "error", "message": "Too many requests. Please try again in a minute."}), 429
 
@@ -270,20 +191,17 @@ def contact():
     if not data or not isinstance(data, dict):
         return jsonify({"status": "error", "message": "Invalid request format."}), 400
 
-    # Sanitize all inputs
     name    = sanitize_input(data.get("name", ""), max_length=100)
     subject = sanitize_input(data.get("subject", ""), max_length=150)
-    phone   = re.sub(r'\D', '', data.get("phone", ""))[:15]   # digits only, capped
-    email   = sanitize_input(data.get("email", ""), max_length=254)  # RFC 5321 max
+    phone   = re.sub(r'\D', '', data.get("phone", ""))[:15]
+    email   = sanitize_input(data.get("email", ""), max_length=254)
     message = sanitize_input(data.get("message", ""), max_length=2000)
 
-    # Validation
     if not all([name, subject, phone, email, message]):
         return jsonify({"status": "error", "message": "Please fill in all fields."}), 400
-    if not phone.isdigit() or len(phone) != 10:
-        return jsonify({"status": "error", "message": "Phone number must be exactly 10 digits."}), 400
+    if not phone.isdigit() or not (7 <= len(phone) <= 15):
+        return jsonify({"status": "error", "message": "Please enter a valid phone number (7–15 digits)."}), 400
 
-    # Email format validation
     email_regex = r'^[^\s@]+@[^\s@]+\.[^\s@]+$'
     if not re.match(email_regex, email):
         return jsonify({"status": "error", "message": "Please provide a valid email address."}), 400
@@ -296,13 +214,11 @@ def contact():
             "email": email,
             "message": message
         }
-        
+
         response = supabase.table("contact").insert(submission_data).execute()
 
-        # Send emails in background (non-blocking)
         send_emails_in_background(submission_data, email, name)
 
-        # supabase-py returns a dict with 'error' key if something went wrong
         if hasattr(response, "error") and response.error:
             logger.error(f"Supabase insert error: {response.error}")
             return jsonify({"status": "error", "message": "Failed to save your message. Please try again."}), 500
@@ -370,6 +286,8 @@ Sitemap: https://phoenix-pixels-studios.onrender.com/sitemap.xml
 def sitemap():
     pages = [
         url_for("home", _external=True),
+        url_for("contact_page", _external=True),
+        url_for("pricing", _external=True),
         url_for("about", _external=True),
         url_for("web_development", _external=True),
         url_for("iot_solutions", _external=True),
@@ -399,28 +317,25 @@ def sitemap():
 
 # ===== VIRTUAL ASSISTANT ENGINE =====
 # ===== SESSION STORE =====
-# Per-session context: last_intent, lead state, history
-_sessions = {}  # session_id -> { last_intent, lead_step, lead_data, history }
+_sessions = {}
 _MAX_SESSIONS = 500
-_SESSION_TTL = 3600  # 1 hour inactivity
+_SESSION_TTL = 3600
 
 def _get_session(session_id):
     """Return session dict, creating it if needed. Evict old sessions."""
     now = time.time()
-    # Evict stale sessions
     stale = [sid for sid, s in _sessions.items() if now - s.get("last_active", 0) > _SESSION_TTL]
     for sid in stale:
         del _sessions[sid]
-    # Cap total sessions
     if session_id not in _sessions:
         if len(_sessions) >= _MAX_SESSIONS:
             oldest = min(_sessions, key=lambda sid: _sessions[sid].get("last_active", 0))
             del _sessions[oldest]
         _sessions[session_id] = {
             "last_intent": None,
-            "lead_step": None,   # None | "name"|"email"|"phone"|"business"|"requirement"|"budget"|"timeline"
+            "lead_step": None,
             "lead_data": {},
-            "history": [],       # list of {"role": "user"|"bot", "text": "..."}
+            "history": [],
             "last_active": now,
         }
     _sessions[session_id]["last_active"] = now
@@ -431,7 +346,7 @@ _analytics = {
     "total_chats": 0,
     "unresolved": 0,
     "intent_counts": defaultdict(int),
-    "session_logs": [],     # last 100 log entries
+    "session_logs": [],
 }
 
 def _log_analytics(session_id, intent, resolved, message):
@@ -456,7 +371,7 @@ FAQS = {
     # --- Core services ---
     "services": "**🛠 Our Services**\n\nAt Phoenix Pixels Studios, we specialize in:\n• **Web Development** — from landing pages to full e-commerce platforms\n• **IoT Solutions** — ESP32/Arduino automation & real-time dashboards\n• **Cloud Infrastructure** — AWS/Azure deployments & database management\n• **Technical Consulting** — digital strategy & project planning",
 
-    "web": "**🌐 Web Development**\n\nWe build everything from landing pages to complex e-commerce sites.\n\n• **Tech:** React.js, Python Flask, Node.js\n• **Starting at:** ₹6,999\n• **Turnaround:** 7–10 days\n• Includes mobile-responsive design, SEO-ready structure & dedicated support",
+    "web": "**🌐 Web Development**\n\nWe build everything from landing pages to complex e-commerce sites.\n\n• **Tech:** React.js, Python Flask, Node.js\n• **Starting at:** ₹6,999+ (India) / $349+ (Global)\n• **Turnaround:** 5–12 days depending on package\n• Includes mobile-responsive design, SEO-ready structure & dedicated support",
 
     "iot": "**📡 IoT Solutions**\n\nOur IoT expertise bridges hardware and software:\n\n• ESP32 & Arduino automation\n• Industrial sensor monitoring\n• Real-time data dashboards\n• MQTT & cloud data pipelines\n\nIdeal for smart homes, industry 4.0 & campus projects.",
 
@@ -465,13 +380,13 @@ FAQS = {
     "consulting": "**🧭 Technical Consulting**\n\nClear, practical guidance for your tech decisions:\n\n• Technology stack selection\n• Digital strategy & roadmaps\n• Project architecture review\n• Cost optimization advice\n\nSmart solutions. Honest advice. No fluff.",
 
     # --- Pricing ---
-    "pricing": "**💰 Pricing Packages**\n\n| Package | Price | Pages | Timeline |\n|---|---|---|---|\n| Standard | ₹6,999 | 3 pages | 5–7 days |\n| Premium | ₹14,999 | Up to 6 | 7–12 days |\n| Custom | ₹24,999+ | Unlimited | As scoped |\n\nAll packages include responsive design, modern UI, SEO-ready structure & dedicated support.",
+    "pricing": "**💰 Pricing Packages**\n\n| Package | India (INR) | Global (USD) | Pages | Timeline |\n|---|---|---|---|---|\n| Standard | ₹6,999+ | $349+ | 3 pages | 5–7 days |\n| Premium | ₹14,999+ | $699+ | Up to 6 | 7–12 days |\n| Custom | ₹24,999+ | $1,199+ | Unlimited | As scoped |\n\nAll packages include responsive design, modern UI, SEO-ready structure & dedicated support.",
 
-    "standard": "**📦 Standard Package — ₹6,999**\n\n• 3 professionally designed pages\n• Fully mobile-responsive layout\n• WhatsApp button integration\n• Contact form setup\n• Essential speed optimization\n• Up to 2 revisions\n• ⏱ Delivery in 5–7 days",
+    "standard": "**📦 Standard Package — ₹6,999+ / $349+**\n\n• 3 professionally designed pages\n• Fully mobile-responsive layout\n• WhatsApp button integration\n• Contact form setup\n• Essential speed optimization\n• Up to 2 revisions\n• ⏱ Delivery in 5–7 days",
 
-    "premium": "**⭐ Premium Package — ₹14,999**\n\n• Up to 6 pages with animated UI\n• Hosting + domain setup\n• Razorpay payment integration\n• WhatsApp inquiry automation\n• Starter store (up to 10 products)\n• Enhanced speed optimization\n• Up to 4 revisions\n• ⏱ Delivery in 7–12 days",
+    "premium": "**⭐ Premium Package — ₹14,999+ / $699+**\n\n• Up to 6 pages with animated UI\n• Hosting + domain setup\n• Razorpay / payment gateway integration\n• WhatsApp inquiry automation\n• Starter store (up to 10 products)\n• Enhanced speed optimization\n• Up to 4 revisions\n• ⏱ Delivery in 7–12 days",
 
-    "custom": "**🚀 Custom Package — ₹24,999+**\n\n• Unlimited pages\n• Full e-commerce store\n• Custom dashboard / API integration\n• Automation + cloud setup\n• Any custom functionality\n• Unlimited revisions\n• ⏱ Timeline based on project scope",
+    "custom": "**🚀 Custom Package — ₹24,999+ / $1,199+**\n\n• Unlimited pages\n• Full e-commerce store\n• Custom dashboard / API integration\n• Automation + cloud setup\n• Any custom functionality\n• Revisions based on project scope\n• ⏱ Timeline based on project scope",
 
     # --- Company ---
     "about": "**🔥 About Phoenix Pixels Studios**\n\nWe are a registered Indian startup (MSME Certified) dedicated to transforming ideas into digital reality.\n\n• Founded with the belief: *Engineering is an art, not a commodity*\n• Serving clients globally from India\n• Focused on performance, security & long-term architecture\n• MSME Certified | Shop Act Certified",
@@ -517,7 +432,7 @@ FAQS = {
     # --- Contact & Support ---
     "contact": "**📬 Contact Us**\n\n• **Email:** phoenixpixelsinc@gmail.com\n• **Contact Form:** Available on our Contact Us page\n• **Response Time:** Within 24 hours\n\nFor urgent matters, email us directly — we're fast!",
 
-    "payment": "**💳 Payment Options**\n\n• Razorpay (UPI, Cards, Net Banking)\n• Bank Transfer (on request)\n• Installment plans available for Custom packages\n\nFor payment queries, reach us via the Contact page.",
+    "payment": "**💳 Payment Options**\n\n• **India:** Razorpay (UPI, Cards, Net Banking) & Bank Transfer\n• **International:** International Cards, Wire Transfer / Wise / PayPal (on request)\n• Milestone-based payment plans available for Custom packages\n\nFor payment queries, reach us via the Contact page.",
 
     "refund": "**↩️ Refund Policy**\n\nOur refund policy is outlined in our Terms & Conditions page. Key points:\n\n• We work closely with clients to ensure satisfaction at every stage\n• Revisions are included per package\n• For specific concerns, contact us directly — we'll make it right.",
 
@@ -546,7 +461,7 @@ FAQS = {
 
     "ai_services": "**🤖 AI & ML Services**\n\nWe build AI-powered solutions:\n\n• Chatbot & virtual assistant development\n• AI image/document analysis tools\n• Gemini / OpenAI API integration\n• ML model integration into web apps\n• Data dashboards with predictive insights\n\nSee our college projects (Brain Disease AI, Dressify AI) for examples!",
 
-    "revision_policy": "**✏️ Revision Policy**\n\n• **Standard:** Up to 2 revisions\n• **Premium:** Up to 4 revisions\n• **Custom:** Unlimited revisions\n\nRevisions are scoped to the agreed design — major scope changes may require a new quote. We always aim for your 100% satisfaction.",
+    "revision_policy": "**✏️ Revision Policy**\n\n• **Standard:** Up to 2 revisions\n• **Premium:** Up to 4 revisions\n• **Custom:** Scoped to project agreement\n\nRevisions are scoped to the agreed design — major scope changes may require a new quote. We always aim for your 100% satisfaction.",
 
     # --- Civilities ---
     "greeting": "**👋 Welcome to Phoenix Pixels Studios!**\n\nI'm the Phoenix Assistant. I can help you with:\n\n• Services & pricing\n• Projects & portfolio\n• Internships & careers\n• Getting a quote\n• Tech stack & process\n\nWhat's on your mind?",
@@ -561,7 +476,6 @@ FAQS = {
 }
 
 # ===== SYNONYM MAP =====
-# Maps synonym patterns (pipe-separated) -> canonical FAQ key
 SYNONYM_MAP = [
     (["quotation", "estimate", "fee", "charges", "rates", "how much does", "what does it cost", "what is the price", "quote for"], "pricing"),
     (["who made you", "what are you", "tell me about yourself", "introduce yourself"], "about"),
@@ -633,7 +547,6 @@ SUGGESTIONS = {
     "firmness":       ["Pricing Packages", "Why Choose Us", "Contact Us"],
     "philosophy":     ["Our Origin Story", "About Us", "Our Projects"],
     "bye":            ["View Our Services", "See Pricing", "Contact Us"],
-    "hiring":         ["View Open Roles", "Apply via Contact Form", "About the Team"],
 }
 
 # ===== HIGH-INTENT INTENTS (trigger lead capture) =====
@@ -647,7 +560,7 @@ LEAD_PROMPTS = {
     "phone":       "Got it! **What's your phone number?** (Optional — for quick follow-up)",
     "business":    "Perfect. **What's your business or project name?**",
     "requirement": "Understood! **Can you briefly describe what you need?** (e.g., e-commerce site, portfolio, IoT dashboard)",
-    "budget":      "Thanks for sharing that! **What's your approximate budget?** (e.g., ₹6,999 / ₹14,999 / ₹24,999+)",
+    "budget":      "Thanks for sharing that! **What's your approximate budget?** (e.g., ₹6,999 / ₹14,999 / ₹24,999+ or $349 / $699 / $1,199+)",
     "timeline":    "Almost done! **When do you need it by?** (e.g., 1 month, 3 months, ASAP)",
 }
 LEAD_DONE_MSG = (
@@ -656,11 +569,9 @@ LEAD_DONE_MSG = (
     "In the meantime, feel free to explore our [pricing packages] or [projects]."
 )
 
-# ===== KEYWORD INTENTS (exact matching — order matters) =====
+# ===== KEYWORD INTENTS =====
 KEYWORD_INTENTS = [
-    # Greetings
     (["hello", "hi", "hey", "greetings", "good morning", "good evening", "howdy", "sup", "what's up"], "greeting"),
-    # Specific Projects
     (["shrimant", "multi services", "facilities 79"], "shrimant"),
     (["lawaid", "sanvidhan", "law aid"], "lawaid"),
     (["sahyadricha", "chhawa", "foundation", "ngo", "orphan", "cancer support"], "sahyadricha"),
@@ -668,75 +579,46 @@ KEYWORD_INTENTS = [
     (["dressify", "fashion ai", "virtual try", "dress ai"], "dressify"),
     (["college project", "college sponsored", "sponsored project", "student project", "academic project"], "college_projects"),
     (["project", "portfolio", "case study", "built", "showcase", "our work"], "projects"),
-    # Internship & Workshops
     (["internship", "intern", "intern program", "internship program", "join internship", "apply internship"], "internship"),
     (["workshop", "bootcamp", "training", "pps workshop", "learning program"], "workshops"),
-    # Detailed Pricing Tiers
-    (["standard package", "basic package", "6999", "starter plan", "starter package"], "standard"),
-    (["premium package", "14999", "premium plan"], "premium"),
-    (["custom package", "24999", "custom plan", "enterprise", "custom solution"], "custom"),
-    # Services
+    (["standard package", "basic package", "6999", "349", "starter plan", "starter package"], "standard"),
+    (["premium package", "14999", "699", "premium plan"], "premium"),
+    (["custom package", "24999", "1199", "custom plan", "enterprise", "custom solution"], "custom"),
     (["service", "what do you do", "what do you offer", "provide", "offer"], "services"),
     (["website", "web development", "web app", "application", "frontend", "landing page"], "web"),
     (["iot", "automation", "hardware", "arduino", "esp32", "sensor", "smart device"], "iot"),
     (["cloud", "aws", "azure", "google cloud", "server", "database", "hosting", "deploy", "vps"], "cloud"),
     (["consult", "advice", "guidance", "strategy", "technical consulting", "digital strategy"], "consulting"),
-    # AI
     (["ai", "machine learning", "ml", "artificial intelligence", "openai", "gemini", "chatbot"], "ai_services"),
-    # SEO
     (["seo", "search engine", "google ranking", "organic", "meta tags"], "seo"),
-    # E-commerce
     (["ecommerce", "e-commerce", "online store", "sell online", "shop", "product"], "ecommerce"),
-    # Mobile
     (["mobile", "pwa", "android", "ios", "responsive", "progressive web"], "mobile"),
-    # Security
     (["secure", "ssl", "https", "security", "hack", "vulnerability"], "security"),
-    # Maintenance
     (["maintenance", "maintain", "update site", "bug fix", "after launch", "ongoing"], "maintenance"),
-    # Domain & Hosting
     (["domain", "hosting", "cpanel", "web host", "ssl certificate", "server setup"], "domain_hosting"),
-    # Pricing (general)
     (["price", "cost", "how much", "budget", "package", "plan", "pricing", "rate", "charge", "fee", "quote"], "pricing"),
-    # Contact
     (["contact", "email", "phone", "reach", "support", "get in touch", "talk to someone"], "contact"),
-    # Careers
     (["job", "career", "hiring", "developer", "recruit", "opening", "vacancy", "apply", "resume", "work with you"], "hiring"),
-    # About & Company
     (["who are you", "what is phoenix", "company", "startup", "about", "about you"], "about"),
     (["mission", "vision", "goal", "purpose", "why you exist"], "mission"),
     (["why choose", "why phoenix", "why you", "why should i", "advantage", "benefit", "best"], "why_choose"),
     (["msme", "registered", "certified", "legitimate", "legal entity", "government registered"], "msme"),
-    # Process & Timeline
     (["how do you work", "process", "steps", "workflow", "methodology", "how it works"], "process"),
     (["how long", "duration", "delivery time", "turnaround", "timeline", "when will it be done"], "timeline"),
-    # Tech Stack
     (["tech", "language", "stack", "platform", "framework", "tools", "technology used"], "tech"),
-    # Location
     (["location", "where", "india", "based", "address", "office", "country"], "location"),
-    # Partners
     (["partner", "collaboration", "collaborate", "alliance", "partnership"], "partners"),
-    # Origin Story
     (["origin", "how it started", "founded", "history", "beginning", "story"], "origin"),
-    # Payment & Refund
     (["payment", "pay", "razorpay", "upi", "transaction", "bank transfer"], "payment"),
     (["refund", "cancel", "money back", "return", "cancellation"], "refund"),
-    # NDA
     (["nda", "confidential", "private", "sign nda", "intellectual property"], "nda"),
-    # Revision
     (["revision", "changes", "how many changes", "update design"], "revision_policy"),
-    # Referral
     (["referral", "refer", "affiliate", "commission"], "referral"),
-    # Social
     (["instagram", "twitter", "linkedin", "github", "social", "follow you"], "social_media"),
-    # Testimonials
     (["testimonial", "review", "client said", "feedback", "rating"], "testimonials"),
-    # Gratitude
     (["thank", "thanks", "awesome", "nice", "great", "helpful", "perfect"], "gratitude"),
-    # Firmness
     (["cheap", "lowest", "discount", "offer price", "negotiate", "free", "bargain", "reduce price"], "firmness"),
-    # Philosophy
     (["what does phoenix mean", "origin of name", "name meaning", "phoenix meaning"], "philosophy"),
-    # Bye
     (["bye", "goodbye", "see you", "take care", "cya", "later"], "bye"),
 ]
 
@@ -747,14 +629,12 @@ _MULTI_INTENT_SPLIT_RE = re.compile(
 )
 
 def _split_multi_intent(message):
-    """Split a message by conjunctions into sub-queries."""
     parts = _MULTI_INTENT_SPLIT_RE.split(message)
     parts = [p.strip() for p in parts if p.strip() and len(p.strip()) > 3]
     return parts if len(parts) > 1 else [message]
 
 # ===== PRE-PROCESSOR =====
 def _preprocess(text):
-    """Normalize text: lowercase, strip punctuation (except apostrophes), collapse spaces."""
     text = text.lower().strip()
     text = re.sub(r"[^\w\s'₹]", " ", text)
     text = re.sub(r"\s+", " ", text)
@@ -762,14 +642,6 @@ def _preprocess(text):
 
 # ===== NLU ENGINE =====
 def _resolve_intent(message, session):
-    """
-    5-Pass NLU Engine:
-    Pass 1: Specific Topic Keyword Match (word-boundary aware, excluding generic greetings)
-    Pass 2: Synonym Map Expansion
-    Pass 3: Pure Greeting Match (only if no specific topic found)
-    Pass 4: Fuzzy SequenceMatcher (typo tolerance)
-    Pass 5: Session Context Resolution (follow-ups)
-    """
     msg = _preprocess(message)
     words = msg.split()
 
@@ -778,7 +650,6 @@ def _resolve_intent(message, session):
             return kw in word_list
         return kw in text
 
-    # --- Pass 1: Specific Topic Keyword Match (non-greeting) ---
     for keywords, faq_key in KEYWORD_INTENTS:
         if faq_key == "greeting":
             continue
@@ -786,7 +657,6 @@ def _resolve_intent(message, session):
             if _match_kw(kw, msg, words):
                 return faq_key, 1.0
 
-    # --- Pass 2: Synonym expansion (non-greeting) ---
     for synonym_list, faq_key in SYNONYM_MAP:
         if faq_key == "greeting":
             continue
@@ -794,14 +664,12 @@ def _resolve_intent(message, session):
             if _match_kw(syn, msg, words):
                 return faq_key, 0.9
 
-    # --- Pass 3: Pure Greetings (only if no specific topic was asked) ---
     for keywords, faq_key in KEYWORD_INTENTS:
         if faq_key == "greeting":
             for kw in keywords:
                 if kw in words or msg == kw:
                     return "greeting", 1.0
 
-    # --- Pass 4: Fuzzy matching (typo tolerance, skipping short greeting words) ---
     all_keywords = []
     for keywords, faq_key in KEYWORD_INTENTS:
         if faq_key == "greeting":
@@ -831,7 +699,6 @@ def _resolve_intent(message, session):
     if best_score >= 0.75 and best_faq_key:
         return best_faq_key, round(best_score, 2)
 
-    # --- Pass 5: Context resolution (follow-up messages) ---
     FOLLOWUP_PHRASES = ["more", "tell me more", "what about", "elaborate", "explain", "details", "how", "why", "cost", "pricing"]
     if session.get("last_intent") and any(ph in msg for ph in FOLLOWUP_PHRASES):
         last = session["last_intent"]
@@ -843,17 +710,12 @@ def _resolve_intent(message, session):
 
 # ===== LEAD COLLECTION =====
 def _process_lead_step(session, message):
-    """
-    Handle lead collection state machine.
-    Returns (response_text, lead_prompt_for_next_step_or_None)
-    """
     step = session.get("lead_step")
     lead_data = session.setdefault("lead_data", {})
 
     if step not in LEAD_STEPS:
         return None, None
 
-    # Store the current answer
     lead_data[step] = message.strip()
 
     current_idx = LEAD_STEPS.index(step)
@@ -866,47 +728,22 @@ def _process_lead_step(session, message):
         prompt = prompt_template.format(**lead_data)
         return None, prompt
     else:
-        # All steps done — wrap up
         session["lead_step"] = None
         name = lead_data.get("name", "there")
         email = lead_data.get("email", "your email")
         done_msg = LEAD_DONE_MSG.format(name=name, email=email)
-        # Send lead via email in background
         _send_lead_email_background(lead_data.copy())
         logger.info(f"Lead collected: {lead_data.get('name')} / {lead_data.get('email')}")
         return done_msg, None
 
-# def _send_lead_email_background(lead_data):
-#     """Send collected lead data to EMAIL_RECEIVER in background."""
-#     def _send():
-#         if not EMAIL_SENDER or not EMAIL_PASSWORD or not EMAIL_RECEIVER:
-#             return
-#         try:
-#             subject = f"🔥 New Lead from Phoenix Assistant: {lead_data.get('name', 'Unknown')}"
-#             body = "New lead captured via Phoenix Assistant chatbot:\n\n"
-#             for k, v in lead_data.items():
-#                 body += f"{k.capitalize()}: {v}\n"
-#             msg = MIMEMultipart()
-#             msg['From'] = EMAIL_SENDER
-#             msg['To'] = EMAIL_RECEIVER
-#             msg['Subject'] = subject
-#             msg.attach(MIMEText(body, 'plain'))
-#             server = smtplib.SMTP('smtp.gmail.com', 587, timeout=10)
-#             server.starttls()
-#             server.login(EMAIL_SENDER, EMAIL_PASSWORD)
-#             server.sendmail(EMAIL_SENDER, EMAIL_RECEIVER, msg.as_string())
-#             server.quit()
-#             logger.info(f"Lead email sent for {lead_data.get('name')}")
-#         except Exception as e:
-#             logger.error(f"Failed to send lead email: {e}")
-#     threading.Thread(target=_send, daemon=True).start()
 def _send_lead_email_background(lead_data):
     """Send collected chatbot lead data to Make.com Webhook in background."""
     def _send():
-        # PASTE THE EXACT SAME MAKE.COM URL HERE
-        webhook_url = "https://hook.us2.make.com/q1jc42s4zd787d1fpwzu9clxqtlspq9j" 
-        
-        # We map the chatbot data to match what Make.com expects
+        webhook_url = MAKE_WEBHOOK_URL
+        if not webhook_url:
+            logger.warning("MAKE_WEBHOOK_URL not set. Skipping lead webhook.")
+            return
+
         payload = {
             "name": lead_data.get("name", "Unknown"),
             "email": lead_data.get("email", "No Email"),
@@ -914,13 +751,13 @@ def _send_lead_email_background(lead_data):
             "subject": f"New Lead: {lead_data.get('business', 'Project')}",
             "message": f"Requirement: {lead_data.get('requirement')}\nBudget: {lead_data.get('budget')}\nTimeline: {lead_data.get('timeline')}"
         }
-        
+
         try:
             requests.post(webhook_url, json=payload, timeout=10)
             logger.info(f"Lead webhook sent for {lead_data.get('name')}")
         except Exception as e:
             logger.error(f"Failed to send lead webhook: {e}")
-            
+
     threading.Thread(target=_send, daemon=True).start()
 
 # ===== FALLBACK RESPONSE =====
@@ -949,13 +786,11 @@ def chat():
     if not data or not isinstance(data, dict):
         return jsonify({"response": "Invalid request.", "suggestions": []}), 400
 
-    # Grab inputs
     raw_message = sanitize_input(data.get("message", ""), max_length=500)
     session_id  = sanitize_input(data.get("session_id", "anonymous"), max_length=64)
     is_intent_aware = data.get("intent_aware", False)
     is_proactive    = data.get("proactive", False)
 
-    # Handle special trigger modes (proactive / intent-aware)
     if is_intent_aware:
         return jsonify({
             "response": "**Looks like you're planning something serious! 🚀**\n\nWant to discuss your project scope, timeline & budget? I can help you pick the right package.",
@@ -977,7 +812,6 @@ def chat():
     session = _get_session(session_id)
     user_msg_lower = raw_message.lower()
 
-    # --- Lead collection in progress ---
     if session.get("lead_step"):
         check_intent, check_conf = _resolve_intent(user_msg_lower, session)
         opt_out_words = {"cancel", "stop", "exit", "no", "skip", "nevermind"}
@@ -986,7 +820,6 @@ def chat():
         else:
             lead_response, next_prompt = _process_lead_step(session, raw_message)
             if lead_response:
-                # Lead collection complete
                 _log_analytics(session_id, "lead_complete", True, raw_message)
                 return jsonify({
                     "response": lead_response,
@@ -996,7 +829,6 @@ def chat():
                     "confidence": 1.0,
                 })
             else:
-                # More steps needed
                 _log_analytics(session_id, f"lead_{session['lead_step']}", True, raw_message)
                 return jsonify({
                     "response": "",
@@ -1006,7 +838,6 @@ def chat():
                     "confidence": 1.0,
                 })
 
-    # --- Multi-intent splitting ---
     sub_queries = _split_multi_intent(user_msg_lower)
     responses = []
     last_intent = None
@@ -1023,10 +854,8 @@ def chat():
                 suggestions = SUGGESTIONS.get(intent, FALLBACK_SUGGESTIONS)
         else:
             if len(sub_queries) == 1:
-                # Single unresolved query → full fallback
                 responses.append(FALLBACK_RESPONSE)
                 suggestions = FALLBACK_SUGGESTIONS
-            # For multi-intent, skip unresolved sub-queries silently
 
     if not responses:
         responses.append(FALLBACK_RESPONSE)
@@ -1035,20 +864,16 @@ def chat():
     else:
         _log_analytics(session_id, last_intent, True, raw_message)
 
-    # Update session context
     if last_intent:
         session["last_intent"] = last_intent
         session["history"].append({"role": "user", "text": raw_message})
         if len(session["history"]) > 10:
             session["history"] = session["history"][-10:]
 
-    # Combine multi-intent responses with a separator
     combined_response = "\n\n---\n\n".join(responses)
 
-    # --- Lead capture trigger ---
     lead_prompt = None
     if last_intent in HIGH_INTENT_INTENTS and last_confidence >= 0.7:
-        # Only trigger if we haven't already collected a lead in this session
         if not session["lead_data"]:
             session["lead_step"] = LEAD_STEPS[0]
             lead_prompt = LEAD_PROMPTS["name"]
@@ -1080,4 +905,3 @@ def analytics():
 if __name__ == "__main__":
     debug_mode = os.getenv('FLASK_DEBUG', 'false').lower() == 'true'
     app.run(debug=debug_mode, port=5000)
-

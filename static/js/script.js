@@ -591,6 +591,26 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     });
 
+    // 2.5 Currency Toggle (INR / USD)
+    const toggleButtons = document.querySelectorAll(".currency-btn");
+    const priceElements = document.querySelectorAll("#pricing .price-value");
+
+    if (toggleButtons.length && priceElements.length) {
+        toggleButtons.forEach((btn) => {
+            btn.addEventListener("click", function () {
+                const selected = this.dataset.currency;
+
+                toggleButtons.forEach((b) => b.classList.remove("active"));
+                this.classList.add("active");
+
+                priceElements.forEach((el) => {
+                    el.textContent = el.dataset[selected];
+                });
+            });
+        });
+    }
+
+
     // 3. Hidden Badges (Quality & Master Explorer)
     let sessionActivity = { services: false, projects: false, pricing: false }; // In-memory only (resets on refresh)
     

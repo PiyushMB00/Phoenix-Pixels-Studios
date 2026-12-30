@@ -304,10 +304,11 @@
           </p>
         </div>
         <div class="workshop-slide">
-          <img src="{{ url_for('static', filename='images/Guest_Lecture.jpeg') }}" alt="Guest Lecture" style="width: 100%; border-radius: 8px; margin-bottom: 15px;">
-          <h4>Guest Lecture at a College</h4>
+          <img src="{{ url_for('static', filename='images/bscoer_guest_lecture.png') }}" alt="Guest Lecture at TSSM's BSCOER Polytechnic" style="width: 100%; border-radius: 8px; margin-bottom: 15px;">
+          <h4>Guest Lecture — TSSM's BSCOER Polytechnic</h4>
           <p>
-            We had the opportunity to deliver a guest lecture at TSSM'S BHIVARABAI SAWANT COLLEGE OF ENGINEERING AND RESEARCH, POLYTECHNIC, NARHE, sharing our knowledge and insights with students. The session focused on practical learning, industry trends, and real-world experiences to inspire students and enhance their understanding.          </p>
+            Invited as a Guest Lecturer by the Computer Department at TSSM's BSCOER Polytechnic, Narhe, Pune on 29th September 2026 to guide TYCO and SYCO students on Seminar & Project Initiation and Database Management Systems for real-world projects.
+          </p>
         </div>
       </div>
     </div>
@@ -322,12 +323,25 @@
     Professional websites with responsive design, modern UI, SEO-ready structure,
     and dedicated support.
   </p>
+
+  <!-- Currency Toggle -->
+  <div class="currency-toggle-wrap">
+    <div class="currency-toggle" role="group" aria-label="Select currency">
+      <button type="button" class="currency-btn active" data-currency="inr">
+        ₹ INR (India)
+      </button>
+      <button type="button" class="currency-btn" data-currency="usd">
+        $ USD (Global)
+      </button>
+    </div>
+  </div>
+
   <div class="pricing">
     <!-- STANDARD -->
     <div class="card">
       <div class="content">
         <h4>⭐ Standard</h4>
-        <h3>₹6,999+</h3>
+        <h3 class="price-value" data-inr="₹6,999+" data-usd="$349+">₹6,999+</h3>
         <p class="package-description">
           Best for: Portfolios, personal brands & small businesses
         </p>
@@ -349,7 +363,7 @@
         </p>
         <p>
           <i class="fa-regular fa-circle-check"></i>
-          Peformance Optimization
+          Performance Optimization
         </p>
         <p>
           <i class="fa-regular fa-circle-check"></i>
@@ -361,12 +375,11 @@
       </a>
     </div>
 
-
     <!-- PREMIUM -->
     <div class="card">
       <div class="content">
         <h4>⭐⭐ Premium</h4>
-        <h3>₹14,999+</h3>
+        <h3 class="price-value" data-inr="₹14,999+" data-usd="$699+">₹14,999+</h3>
         <p class="package-description">
           <strong>Recommended</strong><br>
           Best for: Growing businesses & professional brands
@@ -389,7 +402,7 @@
         </p>
         <p>
           <i class="fa-regular fa-circle-check"></i>
-          Domain & Hosting Setup  <b>*</b>
+          Domain & Hosting Setup <b>*</b>
         </p>
         <p>
           <i class="fa-regular fa-circle-check"></i>
@@ -405,12 +418,11 @@
       </a>
     </div>
 
-
     <!-- CUSTOM -->
     <div class="card">
       <div class="content">
         <h4>⭐⭐⭐ Custom</h4>
-        <h3>₹24,999+</h3>
+        <h3 class="price-value" data-inr="₹24,999+" data-usd="$1,199+">₹24,999+</h3>
         <p class="package-description">
           Best for: E-commerce, platforms & custom business systems
         </p>
@@ -432,11 +444,11 @@
         </p>
         <p>
           <i class="fa-regular fa-circle-check"></i>
-          Automation + Cloud Setup  <b>*</b>
+          Automation + Cloud Setup <b>*</b>
         </p>
         <p>
           <i class="fa-regular fa-circle-check"></i>
-          Domain & Hosting Setup  <b>*</b>
+          Domain & Hosting Setup <b>*</b>
         </p>
         <p>
           <i class="fa-regular fa-circle-check"></i>
@@ -452,8 +464,11 @@
       </a>
     </div>
   </div>
+
   <p class="pricing-note">
-    Need something different? Contact us for a custom quote. <br><b>*</b>  Additional charges may apply for hosting, domain renewal, premium plugins, APIs, payment gateways, WhatsApp, email/SMS services, cloud services, automation tools, AI services, and other third party services required for your project. <br><b>Optional add ons are billed separately.</b>
+    Need something different? Contact us for a custom quote. <br>
+    <b>*</b> Additional charges may apply for hosting, domain renewal, premium plugins, APIs, payment gateways, WhatsApp, email/SMS services, cloud services, automation tools, AI services, and other third-party services required for your project. <br>
+    <b>Optional add-ons are billed separately.</b>
   </p>
 </section>
 {% endblock %}

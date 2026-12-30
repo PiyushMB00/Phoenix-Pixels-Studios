@@ -741,6 +741,54 @@ section .header {
   background: rgba(255, 255, 255, 0.02);
 }
 
+.currency-toggle-wrap {
+  display: flex;
+  justify-content: center;
+  margin-top: 2rem;
+}
+
+.currency-toggle {
+  display: inline-flex;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 5px;
+  gap: 6px;
+}
+
+.currency-btn {
+  background: transparent;
+  color: var(--text-secondary);
+  border: none;
+  border-radius: 999px;
+  padding: 0.6rem 1.25rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.currency-btn:hover {
+  color: var(--text-primary);
+}
+
+.currency-btn.active {
+  background: linear-gradient(
+    135deg,
+    var(--phoenix-orange),
+    var(--phoenix-gold)
+  );
+  color: var(--bg-primary);
+  box-shadow: var(--glow-orange);
+}
+
+@media (max-width: 600px) {
+  .currency-btn {
+    padding: 0.5rem 1rem;
+    font-size: 0.85rem;
+  }
+}
+
 /* .pricing-note::first-letter {
   color: var(--phoenix-orange);
 } */
